@@ -82,6 +82,11 @@
           color: #fff;
           border: 1px solid #555;
         }
+        .input-group-text {
+          background-color: #21262d;
+          color: #c9d1d9;
+          border: 1px solid #555;
+        }
         #rssUrl {
           background-color: #2b2b2b;
           color: rgba(217, 217, 217, 0.5);
@@ -96,6 +101,24 @@
       <input type="text" class="form-control" id="channelUrl" onkeydown="if(event.keyCode === 13) generateRSSURL()" placeholder="Enter YouTube or Twitch channel/playlist URL" aria-describedby="generateButton" oninput="toggleClearButton()">
       <button class="btn btn-secondary" type="button" id="clearButton" onclick="clearInput()" style="display:none;">x</button>
       <button class="btn btn-primary" type="button" id="generateButton" onclick="generateRSSURL()">Generate RSS</button>
+    </div>
+    <div class="row g-2 mb-3">
+      <div class="col-sm-7">
+        <label for="minDurationMinutes" class="form-label small text-muted mb-1">Longer than (optional)</label>
+        <div class="input-group input-group-sm">
+          <input type="number" min="0" step="1" class="form-control" id="minDurationMinutes" placeholder="0" onkeydown="if(event.keyCode === 13) generateRSSURL()" aria-label="Minimum duration minutes">
+          <span class="input-group-text">min</span>
+          <input type="number" min="0" max="59" step="1" class="form-control" id="minDurationSeconds" placeholder="0" onkeydown="if(event.keyCode === 13) generateRSSURL()" aria-label="Minimum duration seconds">
+          <span class="input-group-text">sec</span>
+        </div>
+      </div>
+      <div class="col-sm-5">
+        <label for="maxAgeDays" class="form-label small text-muted mb-1">Age lesser than (optional)</label>
+        <div class="input-group input-group-sm">
+          <input type="number" min="0" step="1" class="form-control" id="maxAgeDays" placeholder="Any" onkeydown="if(event.keyCode === 13) generateRSSURL()" aria-label="Maximum age in days">
+          <span class="input-group-text">days</span>
+        </div>
+      </div>
     </div>
     <div class="input-group mb-3">
       <input type="text" class="form-control" id="rssUrl" placeholder="Generated RSS URL" readonly autocomplete="off">
@@ -140,12 +163,52 @@ function clearInput() {
   toggleClearButton();
 }
 
+function parseNonNegativeInt(rawValue, fieldName) {
+  const trimmed = rawValue.trim();
+  if (trimmed === "") {
+    return null;
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`${fieldName} must be a non-negative whole number`);
+  }
+  return Number.parseInt(trimmed, 10);
+}
+
 async function generateRSSURL() {
-  const channelUrl = document.getElementById("channelUrl").value;
+  const channelUrl = document.getElementById("channelUrl").value.trim();
   const baseUrl = window.location.href.endsWith('/') ? window.location.href : window.location.href + '/';
-  const rssUrl = `${baseUrl}transcodize_rss?url=${channelUrl}`;
-  document.getElementById("rssUrl").value = rssUrl;
-  await displayRSSPreview(rssUrl);
+  try {
+    const minMinutes = parseNonNegativeInt(
+      document.getElementById("minDurationMinutes").value,
+      "Minimum minutes"
+    ) ?? 0;
+    const minSeconds = parseNonNegativeInt(
+      document.getElementById("minDurationSeconds").value,
+      "Minimum seconds"
+    ) ?? 0;
+    const maxAgeDays = parseNonNegativeInt(
+      document.getElementById("maxAgeDays").value,
+      "Maximum age (days)"
+    );
+
+    const params = new URLSearchParams();
+    params.set("url", channelUrl);
+    const minDurationSecs = (minMinutes * 60) + minSeconds;
+    if (minDurationSecs > 0) {
+      params.set("min_duration", String(minDurationSecs));
+    }
+    if (maxAgeDays !== null) {
+      params.set("max_age_days", String(maxAgeDays));
+    }
+
+    const rssUrl = `${baseUrl}transcodize_rss?${params.toString()}`;
+    document.getElementById("rssUrl").value = rssUrl;
+    await displayRSSPreview(rssUrl);
+  } catch (error) {
+    document.getElementById("rssPreviewContent").innerHTML = "";
+    document.querySelector(".rss-preview-container").style.display = "block";
+    displayError(error);
+  }
 }
 
 async function displayRSSPreview(rssUrl) {

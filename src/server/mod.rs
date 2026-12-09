@@ -12,7 +12,7 @@ use url::Url;
 use crate::{
     configs::{conf, Conf, ConfName},
     provider::{self, MediaProvider},
-    rss_transcodizer,
+    rss_transcodizer::{self, EpisodeFilters},
     transcoder::{estimated_output_bytes, FfmpegParameters, Transcoder},
 };
 
@@ -72,6 +72,34 @@ async fn index(req: HttpRequest) -> HttpResponse {
 
     HttpResponse::Ok().content_type("text/html").body(html)
 }
+fn parse_optional_u64_param(
+    query: &HashMap<String, String>,
+    key: &str,
+) -> Result<Option<u64>, String> {
+    let Some(raw) = query.get(key) else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    trimmed
+        .parse::<u64>()
+        .map(Some)
+        .map_err(|_| format!("invalid `{key}` value: must be a non-negative integer"))
+}
+
+fn build_rss_cache_key(parsed_url: &Url, filters: EpisodeFilters) -> String {
+    match (filters.min_duration_secs, filters.max_age_days) {
+        (None, None) => parsed_url.to_string(),
+        (min_duration_secs, max_age_days) => format!(
+            "{parsed_url}|min_duration={}|max_age_days={}",
+            min_duration_secs.map_or_else(String::new, |v| v.to_string()),
+            max_age_days.map_or_else(String::new, |v| v.to_string()),
+        ),
+    }
+}
+
 async fn transcodize_rss(
     req: HttpRequest,
     query: web::Query<HashMap<String, String>>,
@@ -95,6 +123,19 @@ async fn transcodize_rss(
     } else {
         error!("no url provided");
         return HttpResponse::BadRequest().finish();
+    };
+
+    let min_duration_secs = match parse_optional_u64_param(&query, "min_duration") {
+        Ok(val) => val,
+        Err(msg) => return HttpResponse::BadRequest().body(msg),
+    };
+    let max_age_days = match parse_optional_u64_param(&query, "max_age_days") {
+        Ok(val) => val,
+        Err(msg) => return HttpResponse::BadRequest().body(msg),
+    };
+    let filters = EpisodeFilters {
+        min_duration_secs,
+        max_age_days,
     };
 
     let transcode_service_url = req.url_for("transcode_mp3", [""]).unwrap();
@@ -121,8 +162,9 @@ async fn transcodize_rss(
         return HttpResponse::InternalServerError().finish();
     };
 
+    let cache_key = build_rss_cache_key(&parsed_url, filters);
     let cached_rss: Option<String> = redis::cmd("GET")
-        .arg(&parsed_url.to_string())
+        .arg(&cache_key)
         .query_async(&mut redis)
         .await
         .unwrap_or_default();
@@ -147,6 +189,7 @@ async fn transcodize_rss(
     let injected_feed = rss_transcodizer::inject_vod2pod_customizations(
         raw_rss,
         should_transcode.then_some(transcode_service_url),
+        filters,
     );
 
     let body = match injected_feed {
@@ -164,7 +207,7 @@ async fn transcodize_rss(
         Err(_) => 600,
     };
     let _: () = redis::cmd("SET")
-        .arg(&parsed_url.to_string())
+        .arg(&cache_key)
         .arg(&body)
         .arg("EX")
         .arg(cache_ttl)
@@ -481,5 +524,42 @@ mod tests {
         );
 
         assert_eq!(response.body().size(), BodySize::Sized(100));
+    }
+
+    #[test]
+    fn parse_optional_u64_param_handles_missing_empty_valid_and_invalid() {
+        let mut query = HashMap::new();
+        assert_eq!(parse_optional_u64_param(&query, "min_duration"), Ok(None));
+
+        query.insert("min_duration".to_string(), "   ".to_string());
+        assert_eq!(parse_optional_u64_param(&query, "min_duration"), Ok(None));
+
+        query.insert("min_duration".to_string(), "150".to_string());
+        assert_eq!(
+            parse_optional_u64_param(&query, "min_duration"),
+            Ok(Some(150))
+        );
+
+        query.insert("min_duration".to_string(), "-5".to_string());
+        assert!(parse_optional_u64_param(&query, "min_duration").is_err());
+    }
+
+    #[test]
+    fn cache_key_separates_filter_combinations() {
+        let url = Url::parse("https://www.youtube.com/@madiele92").unwrap();
+        assert_eq!(
+            build_rss_cache_key(&url, EpisodeFilters::default()),
+            "https://www.youtube.com/@madiele92"
+        );
+        assert_eq!(
+            build_rss_cache_key(
+                &url,
+                EpisodeFilters {
+                    min_duration_secs: Some(90),
+                    max_age_days: Some(14),
+                }
+            ),
+            "https://www.youtube.com/@madiele92|min_duration=90|max_age_days=14"
+        );
     }
 }

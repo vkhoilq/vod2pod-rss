@@ -9,6 +9,7 @@ Converts a YouTube or Twitch channel into a full blown audio podcast feed.
 - The VoDs are not downloaded on the server, so no need for storage while self-hosting this app.
 - VoDs are transcoded to MP3 192k on the fly by default, tested to be working flawlessly even on a Raspberry Pi 3-4.
 - also works on standard rss podcasts feed if you want to have a lower bitrate version to save mobile data.
+- Optional per-feed episode filtering by minimum duration (`min_duration`) and maximum age (`max_age_days`).
 
 ## Limitations
 - Youtube channel avatar is not present and results are limited to 15 when no YouTube API key is set.
@@ -18,6 +19,7 @@ Converts a YouTube or Twitch channel into a full blown audio podcast feed.
 ## Web UI
 <a label="frontend" href="https://user-images.githubusercontent.com/4585690/234704870-0bf3023a-78e0-4ccc-adea-9d1f6ea2fabc.png"><img src="https://user-images.githubusercontent.com/4585690/234704870-0bf3023a-78e0-4ccc-adea-9d1f6ea2fabc.png" align="right" width="400px" ></a>
 - just go where you hosted vod2pod and you will find an easy to use UI to generate the feed
+- optionally set **Longer than** (`min` / `sec`) and/or **Age lesser than** (`days`) to limit which episodes are included in the generated feed
 ## Manually Generate A Podcast URL
 - In a web browser go to where you hosted vod2pod, es: http://myserver.com/ or http://localhost/
   - In the web page that opens paste the channel you want to convert to podcast and copy the generated link.
@@ -28,6 +30,10 @@ Converts a YouTube or Twitch channel into a full blown audio podcast feed.
     - Twitch: `http://myserver.com/transcodize_rss?url=https://www.twitch.tv/channelname`
     - RSS/atom feed: `http://myserver.com/transcodize_rss?url=https://feeds.simplecast.com/aU_RzZ7j`
       - Add the domain to the whitelist. See configurations [below](#configurations)
+  - Optional episode filter query parameters:
+    - `min_duration`: Minimum episode duration in seconds (keeps only episodes strictly longer than this value; items missing a valid `<itunes:duration>` are excluded).
+    - `max_age_days`: Maximum episode age in days (keeps only episodes published strictly less than this many days ago; items missing a valid `<pubDate>` are excluded).
+    - Example (longer than 10 min 30 sec and newer than 30 days): `http://myserver.com/transcodize_rss?url=https%3A%2F%2Fwww.youtube.com%2F%40channelname&min_duration=630&max_age_days=30`
 
 ## Add The URL To A Podcast Client
 - find a tutorial on how to add an rss feed to your favorite podcast app
